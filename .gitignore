@@ -1,0 +1,14 @@
+# Personal working notes and internal teaching journal.
+# Kept locally; intentionally not part of the shared course.
+NOTES.md
+MISSION.md
+learning-records/
+
+# Third-party skill used to build this course.
+# Get it from https://www.aihero.dev/learn-anything-with-my-teach-skill
+.agents/
+
+# Local tooling / OS / deps
+.claude/
+.DS_Store
+node_modules/

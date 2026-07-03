@@ -1,0 +1,145 @@
+<title>Lesson 4 — Give it a skill</title>
+<link rel="stylesheet" href="../assets/styles.css">
+<script src="../assets/quiz.js"></script>
+
+<p class="eyebrow">eve course · lesson 4 · ~12 min · hands-on</p>
+<h1>Give PR&nbsp;Pal a skill</h1>
+<p class="subtitle">Your win: teach the tool-vs-skill difference by <em>building</em> one — a thorough-review rubric PR&nbsp;Pal loads only when the task earns it, without bloating its always-on prompt.</p>
+
+<div class="key">
+<span class="callout-label">Where this fits</span>
+In Lesson 3, PR&nbsp;Pal did an <em>ad-hoc</em> summary from tool data — great for "what's this PR about?". But "review this PR <strong>thoroughly</strong>" deserves a real rubric: correctness, tests, security, breaking changes. You <em>could</em> paste that rubric into <code>instructions.md</code> — but then every turn, even "hi", pays for it. A <strong>skill</strong> is that rubric, sitting on the shelf, pulled in <em>only</em> when a real review starts.
+</div>
+
+<h2>Three ways to give an agent knowledge</h2>
+<p>You now have three places to put "what PR&nbsp;Pal knows." The whole lesson is learning which is which:</p>
+<ul>
+<li><strong><code>instructions.md</code></strong> — the <em>always-on</em> prompt. Identity and rules that apply to <em>every</em> turn. Costs tokens every time. Keep it lean.</li>
+<li><strong>a tool</strong> (<code>get_pull_request</code>) — a typed <em>action</em>. The model calls your code and gets <strong>data</strong> back.</li>
+<li><strong>a skill</strong> (today) — a <em>procedure or reference</em>. The model loads it on demand and gets <strong>context</strong> — instructions — injected into the turn.</li>
+</ul>
+<div class="key">
+<span class="callout-label">The decision rule</span>
+Does the model need to <strong>do</strong> something (run code, hit an API)? → <strong>tool</strong>. Does it need to <strong>know how</strong> to do something, but only sometimes? → <strong>skill</strong>. Is it always true and cheap to say? → <strong>instructions</strong>. A tool returns <em>data</em>; a skill returns <em>prompt</em>.
+</div>
+
+<h2>The mechanism: a skill loads through a tool call you already know</h2>
+<p>Here's the part that makes it click. At build time, eve scans <code>agent/skills/</code> and advertises each skill's <strong>description</strong> to the model — alongside a built-in tool called <code>load_skill</code>. When a request matches a description, the model <em>calls</em> <code>load_skill</code>, and eve drops that skill's markdown into the current turn.</p>
+<p>So loading a skill is just another <strong>act&nbsp;→&nbsp;observe</strong> — the exact loop you watched fire in Lesson 3. The only difference: what comes back on <em>observe</em> is <strong>prompt</strong> (the rubric), not <strong>data</strong> (PR stats). Same machinery, different payload.</p>
+
+<h2>Step 1 — Write the skill</h2>
+<p>A simple skill is a single markdown file, and — just like tools — <strong>the filename becomes the skill name.</strong> Create <code>agent/skills/review_pull_request.md</code>:</p>
+<span class="filename">agent/skills/review_pull_request.md</span>
+<pre><code>---
+description: >
+  Thorough pull-request review rubric. Load this when the user
+  asks for a real review, critique, or "look closely" at a PR —
+  not for a quick one-line summary.
+---
+
+# PR review rubric
+
+Walk these six checks in order. For each, give a verdict
+(✅ / ⚠️ / ❌) and one sentence of evidence. Never pass a
+check you couldn't actually verify from the PR data.
+
+1. **Correctness** — does the change do what the title claims?
+2. **Tests** — are new paths covered? Any test deleted or skipped?
+3. **Security** — new inputs, auth, secrets, or injection surface?
+4. **Breaking changes** — public API, schema, or config touched?
+5. **Scope** — is the diff focused, or does it smuggle in unrelated edits?
+6. **Readability** — will the next dev understand this in six months?
+
+End with a **verdict line**: approve / request-changes / needs-discussion,
+and the single most important thing to fix first.</code></pre>
+
+<div class="aside">
+<span class="callout-label">The description is the router</span>
+Notice the frontmatter needs <em>only</em> a <code>description</code> — and it's doing the same job as a tool's description: it's prompt written for a reader who decides whether to reach for it. "Load this when the user asks for a real review… <em>not</em> for a quick summary" tells the model exactly when to pull it in and when to leave it on the shelf. Vague description → skill never loads, or loads on every "hi".
+</div>
+
+<h2>Step 2 — Change nothing else</h2>
+<p>That's the point. You do <strong>not</strong> paste the rubric into <code>instructions.md</code>, and you don't register anything. eve auto-discovers the file and advertises its description. Your always-on prompt stays exactly as lean as it was in Lesson 3 — the rubric only costs tokens on turns that actually load it. <em>Not touching instructions.md is the win.</em></p>
+
+<h2>Step 3 — Run both paths and feel the difference</h2>
+<p>Restart the dev server, then send <strong>two</strong> messages and compare what the turn does.</p>
+<span class="filename">quick path — should NOT load the skill (port 2000 on eve v0.18 — use whatever your dev server printed)</span>
+<pre><code>curl -X POST http://127.0.0.1:2000/eve/v1/session \
+  -H 'content-type: application/json' \
+  -d '{"message":"What is PR #142 in vercel/eve about?"}'</code></pre>
+<span class="filename">deep path — SHOULD load the skill</span>
+<pre><code>curl -X POST http://127.0.0.1:2000/eve/v1/session \
+  -H 'content-type: application/json' \
+  -d '{"message":"Do a thorough review of PR #142 in vercel/eve."}'</code></pre>
+<p>Stream each (<code>curl -N …/session/&lt;sessionId&gt;/stream</code>) or watch the terminal UI. The quick path looks like Lesson 3: fetch, summarize. The deep path grows an extra <strong>act&nbsp;→&nbsp;observe</strong> at the front — the model calls <code>load_skill</code> before it does anything else:</p>
+<div class="tree">
+turn <span class="cmt"># "thorough review" — matches the skill's description</span>
+ step 0
+ ├─ <span class="req">think</span>     <span class="cmt"># "this earns the rubric, and I need the stats"</span>
+ ├─ <span class="req">act</span>       <span class="cmt"># load_skill("review_pull_request")  ← built-in tool</span>
+ ├─ <span class="req">act</span>       <span class="cmt"># get_pull_request(...)  — requested in the SAME step</span>
+ ├─ <span class="opt">observe</span>   <span class="cmt"># the rubric markdown comes back → injected into the turn</span>
+ ├─ <span class="opt">observe</span>   <span class="cmt"># PR stats come back  (finishReason: "tool-calls")</span>
+ step 1
+ └─ <span class="req">respond</span>   <span class="cmt"># review written *against the six checks*</span>
+</div>
+<p>Read the two <code>act</code>s against their two <code>observe</code>s: <strong>both are <code>act&nbsp;→&nbsp;observe</code></strong>. One returns <em>prompt</em> (the rubric); the other returns <em>data</em> (the stats). That side-by-side <em>is</em> the tool/skill distinction, live in one turn.</p>
+<div class="note">
+<span class="callout-label">What a real run shows</span>
+The model often batches both calls in the <em>same</em> step rather than one-then-the-other — it decides up front it needs the rubric <em>and</em> the stats, fires both, and the results stream back (in either order). So you may see two <code>actions.requested</code> back to back before any <code>action.result</code>. Same loop; it just parallelizes when the calls don't depend on each other.
+</div>
+
+<div class="aside">
+<span class="callout-label">Reading the raw stream</span>
+It maps onto the events you already decoded in Lesson 3. Watch for an <code>actions.requested</code> whose tool is <code>load_skill</code> (not your <code>get_pull_request</code>), followed by an <code>action.result</code> carrying the skill's text — then a <code>step.completed</code> with <code>finishReason:"tool-calls"</code>, and the turn continues with the rubric now in context. If you only see <code>get_pull_request</code> and no <code>load_skill</code>, the model judged the task too light for the rubric — which is exactly the behavior you want on the quick path.
+</div>
+
+<div class="note">
+<span class="callout-label">Prove the description routes it</span>
+Same experiment as the bad tool description in Lesson 3, now for skills (that's not a coincidence — it's the <em>same</em> skill you're practicing). Temporarily change the description to something vague like <code>"pull request stuff"</code>, restart, and ask for a thorough review again. Watch <code>load_skill</code> stop firing — or fire when it shouldn't. The description isn't documentation; it's the routing logic. Put it back when you're done.
+</div>
+
+<h2>Check yourself</h2>
+<div class="quiz" data-answer="2">
+  <div class="q">A tool returns data to the model. What does loading a skill return?</div>
+  <button>A brand-new durable session</button>
+  <button>A validated typed schema object</button>
+  <button>Prompt text injected into the turn</button>
+  <div class="fb" data-correct="Right — load_skill drops the skill's markdown into context. Same act→observe loop, but the payload is prompt, not data." data-wrong="A skill injects its markdown (prompt) into the current turn. It isn't a new session and isn't a schema."></div>
+</div>
+
+<div class="quiz" data-answer="0">
+  <div class="q">Why put a review rubric in a skill instead of instructions.md?</div>
+  <button>So it loads only when a turn needs it</button>
+  <button>So the rubric can validate the arguments</button>
+  <button>So the model can run it as real code</button>
+  <div class="fb" data-correct="Exactly — instructions are always-on and cost tokens every turn. A skill stays off the prompt until its description matches." data-wrong="Skills don't validate args (that's a tool's schema) or run as code — they're loaded-on-demand prompt. The point is keeping the always-on prompt lean."></div>
+</div>
+
+<div class="quiz" data-answer="1">
+  <div class="q">What decides whether the model loads a given skill?</div>
+  <button>The order files sit in the folder</button>
+  <button>Its description matching the request</button>
+  <button>A required name field in frontmatter</button>
+  <div class="fb" data-correct="Yes — eve advertises each skill's description; the model calls load_skill when the task matches it. Only description is required." data-wrong="Loading is driven by the description matching the request, not file order — and the filename supplies the name, so frontmatter needs only description."></div>
+</div>
+
+<div class="recall">
+From memory: instructions vs tool vs skill — what does each give the model, and when does it cost tokens?
+<details class="reveal"><summary>reveal</summary>
+<strong>instructions.md</strong> — always-on rules; costs tokens <em>every</em> turn · <strong>tool</strong> — a typed action that returns <em>data</em>; runs when the model calls it · <strong>skill</strong> — a procedure/reference that returns <em>prompt</em>; loaded via <code>load_skill</code> only when its description matches, so it costs tokens <em>only</em> on those turns.
+</details>
+</div>
+
+<h2>Read this next (primary source)</h2>
+<p>The <strong><a href="https://vercel.com/docs/eve/concepts#tools-and-skills">Tools and skills</a></strong> section of the Concepts doc (the canonical tool/skill contrast), then <a href="https://vercel.com/kb/guide/how-to-add-eve-skills">Adding skills to eve agents by hand</a> — it shows the single-file vs <code>SKILL.md</code>-folder layout and the <code>load_skill</code> mechanism you just watched fire. See the <a href="../reference/glossary.html">glossary</a> for how skill sits next to tool, subagent, and connection.</p>
+
+<div class="teacher">
+<strong>Bring me both streams.</strong> Paste what the quick path and the deep path each showed — I'll help you spot exactly where <code>load_skill</code> did (or didn't) fire, and read the injected rubric. Fun things to try and tell me about: the vague-description test above, a review of a PR whose diff PR&nbsp;Pal <em>can't</em> see yet (does it honestly flag the gap, like in Lesson 3?), or "what should PR&nbsp;Pal's second skill be?" Next lesson we make <code>get_pull_request</code> hit the <strong>real</strong> GitHub API — the mock&nbsp;→&nbsp;real swap we set up in Lesson 3, via a <strong>connection</strong>.
+</div>
+
+<nav class="lesson-nav">
+  <a href="0003-give-it-a-tool.html">← Lesson 3</a>
+  <span>lesson 4 of the eve course</span>
+  <a href="0005-mock-to-real.html">Lesson 5: mock → real →</a>
+</nav>

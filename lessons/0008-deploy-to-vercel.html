@@ -1,0 +1,112 @@
+<title>Lesson 8 — Deploy to Vercel</title>
+<link rel="stylesheet" href="../assets/styles.css">
+<script src="../assets/quiz.js"></script>
+
+<p class="eyebrow">eve course · lesson 8 · ~15 min · hands-on · the finish line</p>
+<h1>Deploy PR&nbsp;Pal to Vercel</h1>
+<p class="subtitle">Your win: PR&nbsp;Pal stops being a thing on your laptop and becomes a thing on the internet. You <code>eve deploy</code>, point your GitHub App at the live URL, <code>@mention</code> it on a real pull request, and watch it comment back. That is the whole mission, done.</p>
+
+<div class="key">
+<span class="callout-label">Where this fits</span>
+Lesson&nbsp;7 built the GitHub channel but couldn't test it — GitHub delivers webhooks to a <strong>public URL</strong>, and your laptop isn't one. Deploy is the missing half. The docs put it plainly: eve runs <em>the same way</em> locally and on Vercel, so going to production is "mostly mechanical." Nothing about the agent changes. You're just giving it a public address.
+</div>
+
+<h2>The one thing that doesn't travel: your secrets</h2>
+<p>Everything in <code>agent/</code> is code — it deploys when you push. But <code>.env.local</code> is <strong>gitignored and local-only</strong>. Your four GitHub secrets live there and <em>nowhere else</em>. The single most common broken-first-deploy is forgetting to re-declare them in the cloud.</p>
+<div class="note">
+<span class="callout-label">The two credential planes, at deploy time</span>
+Remember the split from Lesson&nbsp;6. The <strong>model</strong> plane (AI&nbsp;Gateway) is <em>free</em> on Vercel: your <code>agent.ts</code> uses the gateway id <code>anthropic/claude-sonnet-5</code>, which authenticates through the linked project's <strong>OIDC</strong> automatically — no key to set. The <strong>external-service</strong> plane is on you: <code>GITHUB_APP_ID</code>, <code>GITHUB_APP_PRIVATE_KEY</code>, <code>GITHUB_WEBHOOK_SECRET</code> (the channel) and <code>GITHUB_TOKEN</code> (the L6 connection) must be set as <strong>Vercel env vars</strong>. Do <em>not</em> set <code>VERCEL_OIDC_TOKEN</code> — Vercel injects that itself in production; it's a local-dev artifact.
+</div>
+
+<h2>Step 1 — Push the secrets to Vercel</h2>
+<p>Each secret becomes a project env var. <code>vercel env add &lt;NAME&gt; production</code> reads the value from stdin, so nothing is echoed to your screen:</p>
+<pre><code># App id + webhook secret + connection token (single-line values)
+gh auth token | vercel env add GITHUB_TOKEN production
+
+# The private key is a multi-line PEM — pipe the file straight in:
+vercel env add GITHUB_APP_PRIVATE_KEY production &lt; ~/Downloads/&lt;your-app&gt;.private-key.pem</code></pre>
+<div class="aside">
+<span class="callout-label">Why the PEM "just works" both ways</span>
+Locally, dotenv expands the quoted <code>"...\n..."</code> in <code>.env.local</code> into a real multi-line key. On Vercel there's no dotenv, so you store the <em>real</em> PEM (piping the <code>.pem</code> file does exactly that). eve's <code>normalizeGitHubPrivateKey</code> accepts either a real PEM <em>or</em> escaped <code>\n</code>, so both environments land on the same key. One secret, two homes, identical result.
+</div>
+
+<h2>Step 2 — Deploy</h2>
+<p>Your project is already linked (there's a <code>.vercel/project.json</code>). So it's one command — the docs' <code>eve deploy</code>, which wraps <code>vercel deploy --prod</code>, installs deps first, and pulls env back after:</p>
+<pre><code>eve deploy</code></pre>
+<p>Under the hood: <code>eve build</code> compiles your agent to the <a href="https://vercel.com/docs/build-output-api">Vercel Build Output</a> (because <code>VERCEL</code> is set in the hosted build), the session engine runs on <strong>Vercel Workflows</strong>, and the sandbox runs on <strong>Vercel Sandbox</strong> — the <code>defaultBackend()</code> picks it automatically on a hosted build. That last part is why the GitHub channel's <em>repo checkout</em> works in production but was skipped locally. When it finishes, you get a deployment URL like <code>https://pr-pal-xxxx.vercel.app</code>.</p>
+
+<div class="key">
+<span class="callout-label">Same routes, now public</span>
+The deployed app serves the exact routes you've hit all course — <code>/eve/v1/session</code>, <code>/eve/v1/session/&lt;id&gt;/stream</code>, and the channel's <code>/eve/v1/github</code>. Nothing was rewritten for prod. That's eve's portability promise: the HTTP contract is identical, so <code>curl</code>, <code>useEveAgent</code>, and GitHub all keep working against the live URL.
+</div>
+
+<h2>Step 3 — Point the GitHub App at the live URL</h2>
+<p>This closes the loop Lesson&nbsp;7 left open. In your App's settings (<code>github.com/settings/apps/&lt;slug&gt;</code>):</p>
+<ol>
+<li>Set <strong>Webhook URL</strong> → <code>https://&lt;your-deployment&gt;/eve/v1/github</code> (your real domain now, no angle brackets).</li>
+<li>Make sure <strong>Active</strong> is checked, and the <strong>Webhook secret</strong> is the <em>same</em> string you stored as <code>GITHUB_WEBHOOK_SECRET</code>. Mismatch → every delivery fails the HMAC check, silently.</li>
+<li>Confirm the App is <strong>installed</strong> on a repo you can open PRs in.</li>
+</ol>
+
+<h2>Step 4 — Summon it on a real PR</h2>
+<p>Open (or find) a pull request in that repo and leave a comment:</p>
+<pre><code>@pr-pal review this PR</code></pre>
+<p>Watch the sequence you traced on paper in Lesson&nbsp;7 happen for real:</p>
+<div class="tree">
+<span class="req">eyes</span> reaction appears on your comment      <span class="cmt"># channel ack: "on it"</span>
+   ↓  <span class="cmt"># GitHub POST → /eve/v1/github → verify → dispatch</span>
+   ↓  <span class="cmt"># PR diff already in context + repo checked out in the sandbox</span>
+   ↓  <span class="cmt"># the ordinary agent loop: think → (skill/connection) → respond</span>
+<span class="req">reply</span> posted as a PR comment            <span class="cmt"># PR Pal's review, in the thread</span>
+</div>
+<p>A reply to <em>that</em> comment resumes the same session — the <code>continuationToken</code> the channel owns is what threads the conversation to the PR.</p>
+
+<div class="aside">
+<span class="callout-label">When it doesn't work first try (it happens)</span>
+GitHub keeps the receipts: <strong>App → Advanced → Recent Deliveries</strong> shows every webhook, its payload, and the response your app returned — redeliver with one click. On the Vercel side, the <strong>Agent Runs</strong> tab (Project → Observability) shows each session's full trace. And you can drive the live agent from your terminal to smoke-test the model path independent of GitHub: <code>eve dev https://&lt;your-deployment&gt;</code>. Three lenses; the failing one tells you which half broke.</p>
+</div>
+
+<h2>Check yourself</h2>
+<div class="quiz" data-answer="1">
+  <div class="q">Why must you set GitHub secrets as Vercel env vars, when they already work locally?</div>
+  <button>Vercel encrypts them differently</button>
+  <button>.env.local is local-only, never deployed</button>
+  <button>The private key expires on deploy</button>
+  <div class="fb" data-correct="Right — .env.local is gitignored and stays on your machine. The cloud runtime only sees env vars you declare in the Vercel project." data-wrong="It's about location: .env.local never leaves your laptop. Production reads only the env vars set on the Vercel project."></div>
+</div>
+
+<div class="quiz" data-answer="2">
+  <div class="q">Which credential do you NOT set manually for this deploy?</div>
+  <button>GITHUB_APP_PRIVATE_KEY</button>
+  <button>GITHUB_WEBHOOK_SECRET</button>
+  <button>VERCEL_OIDC_TOKEN (Vercel injects it)</button>
+  <div class="fb" data-correct="Correct — the model plane (AI Gateway) authenticates via the project's OIDC automatically in production. The GitHub secrets are the ones you must declare." data-wrong="VERCEL_OIDC_TOKEN is injected by Vercel in production for the model/AI-Gateway plane. The GitHub secrets (key, webhook secret, app id, token) are the ones you set."></div>
+</div>
+
+<div class="quiz" data-answer="0">
+  <div class="q">The GitHub channel's sandbox checkout worked in production but not locally. Why?</div>
+  <button>defaultBackend picks Vercel Sandbox on hosted builds</button>
+  <button>Local eve disables all tools</button>
+  <button>The repo was private locally</button>
+  <div class="fb" data-correct="Yes — checkout needs a firewall-capable backend. defaultBackend() selects Vercel Sandbox on a hosted build; the local backend skips checkout." data-wrong="It's the backend: defaultBackend() picks Vercel Sandbox when hosted (firewall-capable, so token-free git checkout works). The local backend skips checkout entirely."></div>
+</div>
+
+<div class="recall">
+From memory: name the four things you had to do to take PR&nbsp;Pal from laptop to live-on-a-PR.
+<details class="reveal"><summary>reveal</summary>
+<strong>1.</strong> Push the GitHub secrets to Vercel env vars (<code>.env.local</code> doesn't deploy). · <strong>2.</strong> <code>eve deploy</code> → get a public URL. · <strong>3.</strong> Point the GitHub App webhook at <code>https://&lt;url&gt;/eve/v1/github</code> with the matching secret. · <strong>4.</strong> <code>@mention</code> it on a real PR and watch the eyes → reply.
+</details>
+</div>
+
+<h2>Read this next (primary source)</h2>
+<p>Your shipped docs: <code>node_modules/eve/docs/guides/deployment.md</code> (the full production checklist — build output, env, sandbox backend, prewarm, verify) and <code>reference/cli.md</code> (<code>eve deploy</code>, <code>eve link</code>, <code>eve dev &lt;url&gt;</code>). Online: <a href="https://vercel.com/docs/eve/observability">Observability / Agent Runs</a> for reading production traces. See the <a href="../reference/glossary.html">glossary</a> for durable execution, Vercel Workflows, and Sandbox — the machinery you just deployed onto.</p>
+
+<div class="teacher">
+<strong>You did the whole thing.</strong> PR&nbsp;Pal started as instructions + a model (L1–2), grew a typed tool (L3), a skill (L4), went mock→real (L5), gained a connection (L6), a channel (L7), and now lives on Vercel commenting on real pull requests (L8). You can point at every file and say what it does and why. That was the mission — a deployed eve agent <em>you</em> built and can explain end to end. Where next? Make it louder with an <code>onPullRequest</code> hook (auto-review every new PR), give it real per-user GitHub auth via <strong>Vercel Connect</strong>, or add an eval so you can change its instructions without fear. But first: go read its review on that PR. It's live.</p>
+</div>
+
+<nav class="lesson-nav">
+  <a href="0007-give-it-a-channel.html">← Lesson 7</a>
+  <span>lesson 8 · the eve course finale</span>
+  <span style="color:#b8b2a4">🎉 mission complete</span>
+</nav>

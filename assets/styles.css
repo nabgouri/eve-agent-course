@@ -1,0 +1,186 @@
+/* eve course — shared stylesheet (Tufte-inspired, print-friendly) */
+
+:root {
+  --ink:      #1a1a1a;
+  --ink-soft: #55524b;
+  --paper:    #fdfcf9;
+  --rule:     #e6e2d8;
+  --accent:   #0a0a0a;      /* eve/Vercel: near-black */
+  --eve:      #6b46c1;      /* course accent (violet) */
+  --eve-soft: #f3effb;
+  --code-bg:  #f5f3ee;
+  --good:     #1f7a4d;
+  --warn:     #9a6b00;
+  --maxw:     42rem;
+}
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0 auto;
+  max-width: var(--maxw);
+  padding: 4rem 1.5rem 6rem;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: Palatino, "Palatino Linotype", Georgia, "Times New Roman", serif;
+  font-size: 1.125rem;
+  line-height: 1.6;
+}
+
+/* ---- Course furniture ---- */
+.eyebrow {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--eve);
+  margin: 0 0 0.75rem;
+}
+.lesson-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  justify-content: space-between;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  border-top: 1px solid var(--rule);
+  margin-top: 3.5rem;
+  padding-top: 1.25rem;
+  color: var(--ink-soft);
+}
+.lesson-nav a { color: var(--eve); }
+
+/* ---- Typography ---- */
+h1 { font-size: 2rem; line-height: 1.15; margin: 0 0 0.5rem; letter-spacing: -0.01em; }
+h2 { font-size: 1.35rem; margin: 2.75rem 0 0.75rem; letter-spacing: -0.005em; }
+h3 { font-size: 1.1rem; margin: 2rem 0 0.5rem; }
+.subtitle { color: var(--ink-soft); font-style: italic; font-size: 1.15rem; margin: 0 0 2rem; }
+
+p, li { color: var(--ink); }
+a { color: var(--eve); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+strong { font-weight: 600; }
+hr { border: none; border-top: 1px solid var(--rule); margin: 2.5rem 0; }
+
+/* ---- Code ---- */
+code, pre, kbd {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 3px; font-size: 0.86em; }
+pre {
+  background: var(--code-bg);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 1rem 1.15rem;
+  overflow-x: auto;
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
+pre code { background: none; padding: 0; font-size: inherit; }
+.filename {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+  background: var(--eve-soft);
+  border: 1px solid var(--rule);
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  padding: 0.35rem 0.75rem;
+  display: inline-block;
+  margin-bottom: -0.5rem;
+}
+.filename + pre { border-radius: 0 8px 8px 8px; }
+
+/* ---- Callouts ---- */
+.note, .key, .aside {
+  border-radius: 8px;
+  padding: 1rem 1.15rem;
+  margin: 1.5rem 0;
+  font-size: 0.98rem;
+}
+.key  { background: var(--eve-soft); border: 1px solid #ddd0f5; }
+.note { background: #fff9ec; border: 1px solid #f0e3c0; }
+.aside{ background: #f4f6f8; border: 1px solid #e2e6ea; }
+.callout-label {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  display: block;
+  margin-bottom: 0.4rem;
+  color: var(--eve);
+}
+.note .callout-label { color: var(--warn); }
+
+/* ---- Anatomy / file tree ---- */
+.tree {
+  background: #0f0f12;
+  color: #e8e6f0;
+  border-radius: 8px;
+  padding: 1.1rem 1.25rem;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+  line-height: 1.7;
+  overflow-x: auto;
+}
+.tree .req  { color: #c4b5fd; }
+.tree .opt  { color: #7f8296; }
+.tree .cmt  { color: #5f6270; font-style: italic; }
+
+/* ---- Quiz widget ---- */
+.quiz { margin: 1.25rem 0; }
+.quiz .q { font-weight: 600; margin-bottom: 0.65rem; }
+.quiz button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  font-size: 0.95rem;
+  background: #fff;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  padding: 0.6rem 0.85rem;
+  margin: 0.4rem 0;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.quiz button:hover { border-color: var(--eve); background: var(--eve-soft); }
+.quiz button.correct { border-color: var(--good); background: #e8f6ee; }
+.quiz button.wrong   { border-color: #c0392b; background: #fbeae7; }
+.quiz .fb { font-size: 0.9rem; margin-top: 0.5rem; min-height: 1.2rem; color: var(--ink-soft); }
+.quiz .fb.show-correct { color: var(--good); }
+.quiz .fb.show-wrong   { color: #c0392b; }
+
+/* ---- Recall prompt ---- */
+.recall {
+  border-left: 3px solid var(--eve);
+  padding: 0.25rem 0 0.25rem 1rem;
+  margin: 1.5rem 0;
+  font-style: italic;
+  color: var(--ink-soft);
+}
+details.reveal { margin: 0.75rem 0; }
+details.reveal summary {
+  cursor: pointer; font-style: normal; color: var(--eve);
+  font-family: ui-monospace, monospace; font-size: 0.82rem;
+}
+details.reveal[open] summary { margin-bottom: 0.5rem; }
+
+/* ---- Ask-your-teacher footer ---- */
+.teacher {
+  margin-top: 2.5rem;
+  background: linear-gradient(180deg, var(--eve-soft), #fff);
+  border: 1px solid #ddd0f5;
+  border-radius: 10px;
+  padding: 1.1rem 1.25rem;
+  font-size: 0.95rem;
+}
+.teacher strong { color: var(--eve); }
+
+@media print {
+  body { padding: 0; font-size: 11pt; max-width: 100%; }
+  .quiz button { break-inside: avoid; }
+  .teacher, .lesson-nav { break-inside: avoid; }
+  a { color: var(--ink); }
+}

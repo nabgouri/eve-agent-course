@@ -1,0 +1,146 @@
+<title>Lesson 5 — Mock → real</title>
+<link rel="stylesheet" href="../assets/styles.css">
+<script src="../assets/quiz.js"></script>
+
+<p class="eyebrow">eve course · lesson 5 · ~12 min · hands-on</p>
+<h1>Make it real</h1>
+<p class="subtitle">Your win: swap one function body, and <code>get_pull_request</code> starts returning <em>genuine</em> GitHub data — a PR you can open in your browser and check. Same tool, mock&nbsp;→&nbsp;real, exactly as promised in Lesson&nbsp;3.</p>
+
+<div class="key">
+<span class="callout-label">Where this fits</span>
+In Lesson 3 you wrote <code>get_pull_request</code> with a <strong>mock</strong> body and a comment: "Lesson 5 replaces this with a real GitHub call." Today you cash that in. Nothing about the <em>interface</em> changes — same filename, same description, same Zod schema, same return shape. Only <code>execute</code> changes. That's the payoff of the clean interface you built: the model, your instructions, and your skill never notice the swap.
+</div>
+
+<h2>The one idea: <code>execute</code> is just code</h2>
+<p>A tool's <code>execute</code> runs in your app's normal server runtime — <a href="https://vercel.com/kb/guide/how-to-add-eve-tools">"full access to <code>process.env</code> and shared code"</a>. That means the ordinary web platform: <code>fetch</code>, <code>async</code>/<code>await</code>, environment variables. The mock returned a hardcoded object; a real tool <code>fetch</code>es and returns the result. Same signature, same contract — the model can't tell the difference, and that's the point.</p>
+
+<h2>Step 1 — Swap the body</h2>
+<p>Replace the whole <code>agent/tools/get_pull_request.ts</code> with this. The schema and description are unchanged — only <code>execute</code> is new:</p>
+<span class="filename">agent/tools/get_pull_request.ts</span>
+<pre><code>import { defineTool } from "eve/tools";
+import { z } from "zod";
+
+export default defineTool({
+  description:
+    "Fetch a pull request's title, author, state, and change " +
+    "stats for a given repo and PR number. Use this whenever the " +
+    "user asks about a specific PR instead of guessing.",
+  inputSchema: z.object({
+    owner: z.string().describe("Repo owner, e.g. 'vercel'"),
+    repo: z.string().describe("Repo name, e.g. 'next.js'"),
+    number: z.number().int().positive().describe("PR number"),
+  }),
+  async execute({ owner, repo, number }) {
+    const res = await fetch(
+      `https://api.github.com/repos/${owner}/${repo}/pulls/${number}`,
+      {
+        headers: {
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": "pr-pal", // GitHub rejects requests with no UA
+          // Optional: lifts the rate limit + reads private repos.
+          ...(process.env.GITHUB_TOKEN
+            ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` }
+            : {}),
+        },
+      },
+    );
+
+    if (!res.ok) {
+      // Real code can fail. Throw a clear message; the model observes it.
+      throw new Error(
+        `GitHub API ${res.status} for ${owner}/${repo}#${number}`,
+      );
+    }
+
+    const pr = await res.json();
+    return {
+      url: pr.html_url,
+      title: pr.title,
+      author: pr.user.login,
+      state: pr.state,
+      additions: pr.additions,
+      deletions: pr.deletions,
+      changedFiles: pr.changed_files, // note: snake_case from GitHub
+    };
+  },
+});</code></pre>
+
+<div class="aside">
+<span class="callout-label">Read the swap like the model does</span>
+The return object has the <em>same keys</em> as the mock — <code>url, title, author, state, additions, deletions, changedFiles</code> — so the JSON the model observes is shaped identically. We just fill it from GitHub's fields (<code>html_url</code>, <code>user.login</code>, <code>changed_files</code>) instead of literals. Keep the contract; change the source. That discipline is why the swap is a five-minute edit and not a rewrite.
+</div>
+
+<div class="note">
+<span class="callout-label">No token needed to start</span>
+Leave <code>GITHUB_TOKEN</code> unset and public PRs work immediately (GitHub allows ~60 unauthenticated requests/hour). Hit the limit, or want private repos? Add one line to <code>.env.local</code>: <code>GITHUB_TOKEN=ghp_...</code> (a <a href="https://github.com/settings/tokens">fine-grained token</a>, read-only on pull requests), then restart. We'll do credentials <em>properly</em> next lesson.
+</div>
+
+<h2>Step 2 — Run it on a PR you can see</h2>
+<p>Pick <strong>any open PR in a public repo</strong> and open it in your browser first, so you can check PR&nbsp;Pal's answer against reality. Restart the dev server, then:</p>
+<span class="filename">use a real owner/repo/number — verify it in your browser first (port 2000)</span>
+<pre><code>curl -X POST http://127.0.0.1:2000/eve/v1/session \
+  -H 'content-type: application/json' \
+  -d '{"message":"Summarize PR #95446 in vercel/next.js"}'</code></pre>
+<p>Stream it (<code>curl -N …/session/&lt;sessionId&gt;/stream</code>). The <strong>events are identical to Lesson 3</strong> — <code>actions.requested</code> → <code>action.result</code> → summary. What changed is <em>inside</em> the <code>action.result</code>: last time its <code>output</code> was your invented "Add retry logic to the sync worker" mock; now it's the <em>actual</em> title, author, and stats of a PR you just looked at. Same loop, real world on the other end.</p>
+
+<h2>Step 3 — Break it on purpose (the new failure mode)</h2>
+<p>Real code fails in ways a mock never could. Ask for a PR number that doesn't exist:</p>
+<pre><code>{"message":"Summarize PR #999999999 in vercel/next.js"}</code></pre>
+<p>GitHub answers <strong>404</strong>, your <code>if (!res.ok)</code> throws, and eve feeds that error back to the model as the <code>observe</code>. Watch PR&nbsp;Pal read it and recover — usually by telling you the PR wasn't found. Compare with Lesson 3's <code>#-3</code> test:</p>
+<div class="tree">
+<span class="cmt"># two different guardrails, two different moments:</span>
+ <span class="req">#-3</span>      <span class="cmt"># Zod rejects the args BEFORE execute runs — bad input</span>
+ <span class="req">#999999999</span>  <span class="cmt"># execute runs, the real world says 404 — bad reality</span>
+</div>
+<p>The Zod schema guards the <em>doorway</em>; your <code>if (!res.ok)</code> guards the <em>outside world</em>. A robust tool needs both, and in each case the model <em>observes</em> the failure and keeps the conversation sane instead of crashing.</p>
+
+<div class="key">
+<span class="callout-label">The seam you just hit → next lesson</span>
+You hand-wrote the <code>fetch</code>, the headers, the token read, and the field-mapping here. It works — but every new GitHub call means another hand-rolled tool re-reading that token. The next step is a <strong>connection</strong>: you describe the API and its credential <em>once</em>, and eve turns each operation into a typed tool the model discovers on demand. That's Lesson 6 — where you retire this hand-written tool and let the connection do the reaching. (And whose token it is — yours vs. each team member's — becomes the Vercel Connect question a little later.)
+</div>
+
+<h2>Check yourself</h2>
+<div class="quiz" data-answer="1">
+  <div class="q">Going mock → real, which parts of the tool changed?</div>
+  <button>The schema, the name, and execute</button>
+  <button>Only the execute function body</button>
+  <button>The description and the return keys</button>
+  <div class="fb" data-correct="Right — same name, description, schema, and return shape. Only execute changed, so nothing downstream noticed." data-wrong="The whole point was that only execute changed. Name, description, schema, and return keys stayed identical."></div>
+</div>
+
+<div class="quiz" data-answer="2">
+  <div class="q">You ask for PR #999999999 and GitHub returns 404. What happens?</div>
+  <button>Zod blocks the call before running</button>
+  <button>The dev server crashes on the throw</button>
+  <button>Execute throws; the model observes it</button>
+  <div class="fb" data-correct="Yes — a positive integer passes Zod, so execute runs, the fetch 404s, your throw becomes the observe, and the model recovers." data-wrong="999999999 is a valid positive integer, so Zod lets it through. execute runs and throws, and eve feeds that error to the model."></div>
+</div>
+
+<div class="quiz" data-answer="0">
+  <div class="q">Why prefer a connection over a GITHUB_TOKEN in .env.local later?</div>
+  <button>Per-user credentials for a shared agent</button>
+  <button>It makes the fetch call run faster</button>
+  <button>It lets the schema validate more types</button>
+  <div class="fb" data-correct="Exactly — a deployed team agent shouldn't run on one baked-in secret. Connections handle each user's own credentials." data-wrong="Connections aren't about speed or validation — they're about handling real, per-user credentials for a deployed agent."></div>
+</div>
+
+<div class="recall">
+From memory: the mock and the real <code>get_pull_request</code> share four things and differ in one. Name them.
+<details class="reveal"><summary>reveal</summary>
+<strong>Shared:</strong> filename/tool name · description · inputSchema · return shape (the keys). <strong>Different:</strong> the <code>execute</code> body — literals vs a real <code>fetch</code> that can also fail.
+</details>
+</div>
+
+<h2>Read this next (primary source)</h2>
+<p>GitHub's <strong><a href="https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request">Get a pull request</a></strong> reference (the exact response fields you just mapped), and eve's <a href="https://vercel.com/kb/guide/how-to-add-eve-tools">Adding tools</a> guide on the <code>execute</code> runtime and <code>process.env</code>. For the connection preview, skim <a href="https://vercel.com/docs/eve/concepts#connections">Connections</a> and the <a href="../reference/glossary.html">glossary</a>.</p>
+
+<div class="teacher">
+<strong>Bring me the real <code>action.result</code>.</strong> Paste what the stream showed for a real PR — we'll confirm every field mapped correctly (especially <code>changed_files</code> → <code>changedFiles</code>). Things to try and tell me about: the 404 recovery, whether you hit the rate limit (a 403 — same guard catches it), or re-running your Lesson&nbsp;4 <em>thorough review</em> against a real PR — notice the ⚠️s persist, because stats still aren't the diff. That gap is the hook for a future "fetch the changed files" tool. Next lesson: a <strong>connection</strong>, so PR&nbsp;Pal reads GitHub as <em>you</em>, not as a hardcoded secret.
+</div>
+
+<nav class="lesson-nav">
+  <a href="0004-give-it-a-skill.html">← Lesson 4</a>
+  <span>lesson 5 of the eve course</span>
+  <a href="0006-give-it-a-connection.html">Lesson 6: add a connection →</a>
+</nav>

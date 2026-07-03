@@ -1,0 +1,143 @@
+<title>Lesson 2 — Scaffold and run your agent</title>
+<link rel="stylesheet" href="../assets/styles.css">
+<script src="../assets/quiz.js"></script>
+
+<p class="eyebrow">eve course · lesson 2 · ~12 min · hands-on</p>
+<h1>Scaffold &amp; run PR&nbsp;Pal</h1>
+<p class="subtitle">Your win: a real eve agent running on your machine, answering you — and a felt understanding of a <em>session</em> and a <em>turn</em>, because you'll watch them happen.</p>
+
+<div class="key">
+<span class="callout-label">Our running agent</span>
+We're building <strong>PR Pal</strong>, a GitHub-savvy dev assistant. Today it's just a talking shell — no GitHub yet. We add a real tool in Lesson 3, on-demand skills in Lesson 4, a live GitHub connection in Lesson 5, then deploy. Starting plain is the point: you'll <em>see</em> each capability change the behavior.
+</div>
+
+<h2>Before you start</h2>
+<ul>
+<li><strong>Node.js</strong> installed (a current LTS is fine). Check: <code>node -v</code>.</li>
+<li>A terminal in a folder where you keep projects.</li>
+<li><em>Optional but likely needed to actually get replies:</em> model access. See the honesty box under step 3 before you get stuck.</li>
+</ul>
+
+<h2>Step 1 — Scaffold it</h2>
+<p>One command scaffolds the project, installs dependencies, initializes Git, and starts the dev server (<a href="https://vercel.com/docs/eve">docs</a>):</p>
+<pre><code>npx eve@latest init pr-pal</code></pre>
+<p>When it finishes you'll have a <code>pr-pal/</code> folder. The part that matters is the <code>agent/</code> directory — exactly the anatomy from Lesson 1:</p>
+<div class="tree">
+pr-pal/
+├── agent/
+│   ├── <span class="req">instructions.md</span>
+│   ├── <span class="req">agent.ts</span>
+│   ├── <span class="opt">tools/</span>
+│   ├── <span class="opt">skills/</span>
+│   ├── <span class="opt">channels/</span>
+│   └── <span class="opt">schedules/</span>
+├── package.json
+└── README.md      <span class="cmt">← project-specific instructions live here; read it</span>
+</div>
+<div class="note">
+<span class="callout-label">Always read the generated README</span>
+eve is in beta and the scaffold evolves. The generated <code>README.md</code> is the source of truth for <em>your</em> version's exact dev command and any auth setup. If anything below differs from it, the README wins — and tell me, so I can update the lesson.
+</div>
+
+<h2>Step 2 — Make it PR&nbsp;Pal</h2>
+<p>Open <code>agent/instructions.md</code>. This is the always-on system prompt — who the agent is. Replace it with something with a bit of personality and a clear job:</p>
+<span class="filename">agent/instructions.md</span>
+<pre><code>You are PR Pal, a friendly, sharp assistant for software teams
+who live in GitHub. You help review pull requests, summarize
+changes, and triage issues.
+
+Be concise. Prefer bullet points. When you don't yet have a
+tool for something (like reading a real PR), say so plainly
+instead of inventing details.</code></pre>
+<p>That last paragraph matters: with no tools yet, an LLM will happily <em>hallucinate</em> a PR summary. Telling it to admit the gap is your first taste of <strong>prompt design as a safety tool</strong>.</p>
+
+<p>Now glance at <code>agent/agent.ts</code> — the model is the one line to know:</p>
+<span class="filename">agent/agent.ts</span>
+<pre><code>import { defineAgent } from "eve";
+
+export default defineAgent({
+  model: "anthropic/claude-sonnet-5", // or "openai/gpt-5.4-mini"
+});</code></pre>
+
+<h2>Step 3 — Run it</h2>
+<p>From inside <code>pr-pal/</code>, start the dev server (check the README for the exact script — commonly one of):</p>
+<pre><code>npm run dev
+# or, if the scaffold uses pnpm:
+pnpm dev</code></pre>
+<p>eve launches a local dev server <em>and</em> an interactive terminal UI. <strong>Read the port it prints</strong> — eve <code>v0.18</code> serves on <code>http://127.0.0.1:2000</code> (older docs examples say 3000). Whatever URL the terminal shows is the one to use. This process <em>is</em> the server: keep it running in this terminal, and do the curl calls below from a <strong>second</strong> terminal.</p>
+
+<div class="note">
+<span class="callout-label">Wrong port = "connection refused"</span>
+<code>curl: (7) Failed to connect … Connection refused</code> almost always means one of two things: the dev server isn't running (its terminal exited), or you're hitting the wrong port. Confirm with <code>ss -ltnp | grep -E ':2000|node'</code> — if nothing prints, the server is down; start it and leave it up.
+</div>
+
+<div class="note">
+<span class="callout-label">If it can't reach a model</span>
+On Vercel, deployed agents authenticate to models automatically via <strong>AI Gateway + OIDC</strong> — no API keys. <strong>Locally, that free ride isn't guaranteed.</strong> The docs don't spell out local auth, so follow the generated README: it will point you to either logging in with the Vercel CLI (linking the project to AI Gateway) or setting a key in <code>.env.local</code>. If replies error out, that's almost always what's missing — ping me and we'll sort it in a minute.
+</div>
+
+<h2>Step 4 — Talk to it, and watch a session happen</h2>
+<p>The quickest chat is right in the terminal UI. But do it once with raw HTTP too — it makes the runtime concrete. It's a <strong>two-step</strong> call, and the first surprise is that the POST does <em>not</em> return the answer. From your second terminal:</p>
+<span class="filename">1 — start a session (returns immediately)</span>
+<pre><code>curl -X POST http://127.0.0.1:2000/eve/v1/session \
+  -H 'content-type: application/json' \
+  -d '{"message":"Who are you, and can you read a real PR yet?"}'</code></pre>
+<p>You get back something like <code>{"sessionId":"wrun_…","continuationToken":"eve:…","ok":true}</code> — <strong>no reply text</strong>. That's by design: the POST just <em>starts</em> a <strong>durable session</strong>, and the turn runs asynchronously (blocking would defeat the whole "survive crashes, resume anytime" model). The reply arrives on the <strong>stream</strong>. Copy the <code>sessionId</code> and attach (<code>-N</code> disables buffering so events show live):</p>
+<span class="filename">2 — stream the reply (NDJSON events)</span>
+<pre><code>curl -N http://127.0.0.1:2000/eve/v1/session/&lt;sessionId&gt;/stream</code></pre>
+<p>Now you'll see a stream of JSON lines: <code>session.started</code>, <code>turn.started</code>, <code>message.received</code>, then <code>message.appended</code> deltas carrying the actual reply, and finally <code>turn.completed</code>. A well-instructed PR Pal introduces itself <em>and admits it can't read PRs yet</em>. If it fabricates a PR, your instructions need to be firmer — a real, useful debugging loop.</p>
+
+<div class="note">
+<span class="callout-label">Both calls need the server up</span>
+The POST and the stream are two calls to the <em>same</em> live server. If the <code>npm run dev</code> terminal has exited, both fail with "connection refused." Because the session is durable, once you restart the server you can re-attach to an <em>old</em> <code>sessionId</code> and still replay its events — that's durability you can feel.
+</div>
+
+<div class="aside">
+<span class="callout-label">Name what just happened</span>
+Your message opened a <strong>session</strong>. eve processed it as one <strong>turn</strong> (think → maybe act → respond). Right now there are no tools, so the turn was pure "think → respond." In Lesson 3 you'll add a tool and watch a turn grow an extra <em>act</em> step — visible right there in the stream and the terminal UI.
+</div>
+
+<h2>Check yourself</h2>
+<div class="quiz" data-answer="2">
+  <div class="q">What is the single required change that turns the scaffold into "PR Pal"?</div>
+  <button>Adding a GitHub tool file in tools</button>
+  <button>Changing the model inside agent config</button>
+  <button>Rewriting the instructions markdown file</button>
+  <div class="fb" data-correct="Right — identity lives in instructions.md, the always-on prompt. No tool or model change needed to define who it is." data-wrong="Identity isn't the model or a tool — it's the always-on system prompt. Revisit step 2."></div>
+</div>
+
+<div class="quiz" data-answer="0">
+  <div class="q">You POST one message and get a reply. In eve terms, that reply was one…</div>
+  <button>turn inside a durable session</button>
+  <button>schedule inside a live sandbox</button>
+  <button>channel inside a static skill</button>
+  <div class="fb" data-correct="Yes — each message creates a turn; the whole conversation is the session that can pause and resume." data-wrong="A message creates a turn within a session. Re-read 'name what just happened'."></div>
+</div>
+
+<div class="quiz" data-answer="1">
+  <div class="q">Replies error locally but you wrote no API key. Most likely fix?</div>
+  <button>Delete the instructions markdown file</button>
+  <button>Set up model auth per the README</button>
+  <button>Remove the tools folder entirely now</button>
+  <div class="fb" data-correct="Correct — deployed agents auth via AI Gateway/OIDC; locally you follow the README to log in or set a key." data-wrong="Nothing to do with instructions — local model access is an auth step. See the honesty box."></div>
+</div>
+
+<div class="recall">
+Without scrolling up: what's the difference between a <em>session</em> and a <em>turn</em>?
+<details class="reveal"><summary>reveal</summary>
+A <strong>session</strong> is the whole durable conversation/task (survives restarts). A <strong>turn</strong> is one unit of work inside it, created by each message or event — think → (act) → respond.
+</details>
+</div>
+
+<h2>Read this next (primary source)</h2>
+<p>The official <strong><a href="https://vercel.com/docs/eve">eve Getting Started page</a></strong> — it has the exact commands and the minimal agent, and links the deeper quickstart. Skim it now that you've done it once; it'll read like a recap.</p>
+
+<div class="teacher">
+<strong>Ask me the moment something errors.</strong> Especially: the dev server won't start, replies fail (almost always model auth), or PR Pal hallucinates a PR. Paste me the terminal output and we'll fix it fast. And when it's running and introduces itself — tell me, and we'll go add its first real tool.
+</div>
+
+<nav class="lesson-nav">
+  <a href="0001-what-is-an-eve-agent.html">← Lesson 1</a>
+  <span>lesson 2 of the eve course</span>
+  <a href="0003-give-it-a-tool.html">Lesson 3: give it a tool →</a>
+</nav>

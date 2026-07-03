@@ -1,0 +1,80 @@
+<title>eve — Glossary</title>
+<link rel="stylesheet" href="../assets/styles.css">
+
+<p class="eyebrow">eve course · reference</p>
+<h1>Glossary</h1>
+<p class="subtitle">The canonical vocabulary of eve. Once a term is defined here, every lesson uses it the same way. Grounded in the <a href="https://vercel.com/docs/eve/concepts">official Concepts doc</a>.</p>
+
+<div class="key">
+<span class="callout-label">One-line model</span>
+An <strong>eve agent</strong> is a <strong>directory of files under <code>agent/</code></strong>. eve discovers those files, validates them, compiles a manifest, and serves a durable backend agent you deploy on Vercel. "Next.js for agents."
+</div>
+
+<h2>Core anatomy</h2>
+<dl>
+<dt><strong>Agent</strong></dt>
+<dd>A filesystem project under <code>agent/</code> that eve compiles into a deployable, durable backend AI agent.</dd>
+
+<dt><strong><code>instructions.md</code></strong></dt>
+<dd>The always-on system prompt. Plain Markdown describing the agent's role and rules. <em>Required.</em></dd>
+
+<dt><strong><code>agent.ts</code></strong> / <code>defineAgent()</code></dt>
+<dd>Runtime config — most importantly the <strong>model</strong>. Model strings (e.g. <code>anthropic/claude-sonnet-5</code>) resolve through AI Gateway.</dd>
+
+<dt><strong>Tool</strong></dt>
+<dd>A typed action the model can call during a turn. <strong>One file per tool</strong> in <code>agent/tools/*.ts</code>; the filename becomes the tool name. Defined with <code>defineTool()</code> + a Zod input schema.</dd>
+
+<dt><strong>Skill</strong></dt>
+<dd>A larger procedure or reference document loaded <strong>on demand</strong> (not always in the prompt). A single <code>agent/skills/&lt;name&gt;.md</code>, or a <code>&lt;name&gt;/SKILL.md</code> folder (with optional <code>references/</code>, <code>assets/</code>). Frontmatter needs only a <code>description</code>; the filename is the name. eve advertises each description to the model and, when it matches, the model calls the built-in <strong><code>load_skill</code></strong> tool to inject the skill's markdown into the turn. So a skill returns <em>prompt</em>; a tool returns <em>data</em>; instructions are always-on.</dd>
+
+<dt><strong>Subagent</strong></dt>
+<dd>A child agent the model delegates a focused subtask to, with <strong>fresh history and state</strong>. Declared under <code>agent/subagents/*</code>, or the built-in <code>agent</code> tool delegates to a copy of the current agent.</dd>
+
+<dt><strong>Channel</strong></dt>
+<dd>The <strong>edge adapter</strong> between a platform and the agent. It does three things: <strong>normalizes</strong> platform input into a user message, <strong>owns the <code>continuationToken</code></strong> (the resume handle for a conversation on that surface), and <strong>decides delivery</strong> (how/where/whether the reply goes back). The session and agent loop underneath are unchanged. Files in <code>agent/channels/*.ts</code>; filename → channel id. The <strong>eve HTTP channel</strong> is on by default (the <code>/eve/v1/session</code> routes <code>curl</code> and <code>useEveAgent</code> use). eve also ships <code>slack</code>, <code>github</code>, <code>discord</code>, <code>teams</code>, <code>telegram</code>, <code>linear</code>, <code>twilio</code>; author your own with <code>defineChannel</code>. The <strong>GitHub channel</strong> (<code>githubChannel</code>) is a <strong>GitHub App</strong>: it takes webhooks at <code>/eve/v1/github</code>, verifies the HMAC signature (<code>webhookSecret</code>), dispatches a turn on <code>@mention</code>, auto-injects the PR diff into context, checks the repo out into the sandbox, and replies as a PR comment.</dd>
+
+<dt><strong>Connection</strong></dt>
+<dd>A typed integration with an external service (GitHub, Stripe, Linear…). You point at an <strong>OpenAPI</strong> spec (<code>defineOpenAPIConnection</code>) or an <strong>MCP</strong> server (<code>defineMcpClientConnection</code>) in <code>agent/connections/&lt;name&gt;.ts</code>; filename → name. <strong>Each API operation becomes a tool</strong> (e.g. <code>github__get_pull_request</code>) the model finds via the built-in <code>connection_search</code>, then calls. The credential lives once, in <code>auth.getToken</code> (static token → sent as <code>Authorization: Bearer</code>), or via <strong>Vercel Connect</strong> for per-user OAuth. Distinct from <a href="#">AI&nbsp;Gateway</a>, which authenticates the <em>model</em>, not external services.</dd>
+
+<dt><strong>Schedule</strong></dt>
+<dd>A recurring (cron) job that can start a turn, e.g. a weekly recap. Files in <code>agent/schedules/*</code>.</dd>
+
+<dt><strong>Sandbox</strong></dt>
+<dd>The agent's single isolated, bash-style compute environment with its own filesystem. Framework tools <code>bash</code>, <code>read_file</code>, <code>write_file</code> target it. On Vercel it runs on ephemeral microVMs (Vercel Sandbox).</dd>
+</dl>
+
+<h2>Runtime concepts</h2>
+<dl>
+<dt><strong>Session</strong></dt>
+<dd>The durable conversation or task started by a channel or HTTP request. Has an <code>x-eve-session-id</code>. Survives cold starts, redeploys, and long pauses.</dd>
+
+<dt><strong>Turn</strong></dt>
+<dd>One unit of work inside a session, created by each user message or external event. During a turn the agent may call tools, load skills, touch the sandbox, delegate to subagents, and stream events back.</dd>
+
+<dt><strong>Durable execution</strong></dt>
+<dd>eve sessions run on <strong>Vercel Workflows</strong>: progress is persisted as an event log and deterministically replayed to reconstruct state. This is what lets a session pause and resume exactly where it stopped.</dd>
+
+<dt><strong>Agent Runs</strong></dt>
+<dd>The built-in observability view in the Vercel dashboard — sessions, turns, tool calls, reasoning, timing, token usage. No <code>instrumentation.ts</code> required. Add <code>agent/instrumentation.ts</code> only for external OpenTelemetry backends.</dd>
+</dl>
+
+<h2>Platform it stands on</h2>
+<dl>
+<dt><strong>AI Gateway</strong></dt>
+<dd>Resolves model strings and lets deployed agents use Vercel OIDC instead of raw provider API keys.</dd>
+<dt><strong>Vercel Functions + Fluid Compute</strong></dt>
+<dd>Where the compiled agent runs. Fluid Compute makes long-running, incrementally-streaming turns practical. Enabled by default for new projects.</dd>
+<dt><strong>Vercel Workflows</strong></dt>
+<dd>The durable-execution engine underneath sessions.</dd>
+<dt><strong>Vercel Sandbox</strong></dt>
+<dd>Ephemeral microVMs backing the agent's sandbox for untrusted / model-generated commands.</dd>
+</dl>
+
+<div class="teacher">
+This glossary grows with the course. <strong>Ask your teacher</strong> if any two terms feel like they overlap — the tool / skill / instructions / subagent distinction is the one most worth nailing.
+</div>
+
+<nav class="lesson-nav">
+  <span>eve course · glossary</span>
+  <a href="../lessons/0001-what-is-an-eve-agent.html">Lesson 1 →</a>
+</nav>

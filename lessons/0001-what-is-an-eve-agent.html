@@ -1,0 +1,124 @@
+<title>Lesson 1 — What an eve agent is</title>
+<link rel="stylesheet" href="../assets/styles.css">
+<script src="../assets/quiz.js"></script>
+
+<p class="eyebrow">eve course · lesson 1 · ~6 min</p>
+<h1>An agent is a directory of files</h1>
+<p class="subtitle">Your first win: understand what an "agent" actually is, and read the smallest eve agent that runs — the two files it can't live without.</p>
+
+<div class="key">
+<span class="callout-label">Mission link</span>
+You're here to <strong>ship a real, deployed eve agent</strong>. Everything starts with a mental model solid enough that nothing later feels like magic. This lesson builds that model. No code to run yet — just read and answer.
+</div>
+
+<h2>First: what <em>is</em> an agent?</h2>
+<p>Strip away the hype. An <strong>agent</strong> is a language model running <strong>in a loop</strong>, with the ability to <strong>take actions</strong>:</p>
+<ol>
+<li>You give the model a goal and some <strong>instructions</strong> (who it is, what it's for).</li>
+<li>The model decides what to do. Sometimes the next step is "just reply." Sometimes it's "call a <strong>tool</strong>" — run a real function, hit an API, read a file.</li>
+<li>The tool runs, its result comes back to the model, and the loop repeats until the goal is met.</li>
+</ol>
+<p>That loop — <em>think → act → observe → repeat</em> — is the whole idea. A chatbot answers once. An <strong>agent</strong> keeps going, using tools, until the job is done. Everything else (channels, memory, sandboxes) is plumbing around that loop.</p>
+
+<div class="aside">
+<span class="callout-label">The hard part isn't the loop</span>
+Writing the loop is easy. Making it survive a crash, resume after a deploy, run untrusted code safely, reach users on Slack, and stay observable in production — <em>that's</em> the hard part. eve's pitch is that it hands you all of that for free, so you only write what your agent <strong>does</strong>.
+</div>
+
+<h2>eve's big idea: the agent is the filesystem</h2>
+<p>Most frameworks make you assemble an agent in code — wire the model, register tools, configure the loop. eve inverts this. In eve, <strong>an agent is a directory of files under <code>agent/</code></strong>. You add a capability by adding a file in the right folder; eve discovers it, validates it, and compiles it into a durable backend that deploys on Vercel. Vercel calls it <a href="https://vercel.com/docs/eve/concepts">"Next.js for agents."</a></p>
+
+<p>Here's the full anatomy — skim it, don't memorize it. The only two lines that are <span style="color:#6b46c1">■ required</span> are highlighted:</p>
+
+<div class="tree">
+my-agent/
+└── agent/
+    ├── <span class="req">instructions.md      ■ the always-on system prompt (REQUIRED)</span>
+    ├── <span class="req">agent.ts             ■ model + runtime config (defineAgent)</span>
+    ├── <span class="opt">tools/               <span class="cmt"># one typed action per file</span></span>
+    │   └── <span class="opt">get_weather.ts</span>
+    ├── <span class="opt">skills/              <span class="cmt"># procedures loaded on demand</span></span>
+    │   └── <span class="opt">plan_a_trip.md</span>
+    ├── <span class="opt">subagents/           <span class="cmt"># child agents for focused subtasks</span></span>
+    ├── <span class="opt">channels/            <span class="cmt"># entry points: HTTP, Slack, Discord…</span></span>
+    ├── <span class="opt">connections/         <span class="cmt"># typed external services: GitHub, Stripe…</span></span>
+    ├── <span class="opt">schedules/           <span class="cmt"># recurring cron jobs</span></span>
+    └── <span class="opt">sandbox/             <span class="cmt"># isolated compute (bash, files)</span></span>
+</div>
+
+<p>Every folder is optional except what's needed to answer at all: <strong>a model to think with, and instructions telling it what it is</strong>. That's the smallest agent.</p>
+
+<h2>The smallest agent that runs</h2>
+<p>Two files. First, who the agent is — plain Markdown, no code:</p>
+
+<span class="filename">agent/instructions.md</span>
+<pre><code>You are a concise weather demo assistant.
+Tell users that the weather data is mocked.</code></pre>
+
+<p>Then, the brain it thinks with:</p>
+
+<span class="filename">agent/agent.ts</span>
+<pre><code>import { defineAgent } from "eve";
+
+export default defineAgent({
+  model: "anthropic/claude-sonnet-5",
+});</code></pre>
+
+<p>That's a complete, runnable eve agent. <code>defineAgent</code> is eve's config function; the <code>model</code> string is resolved through <a href="https://vercel.com/docs/ai-gateway">AI Gateway</a>, so on Vercel you don't juggle provider API keys. Scaffold it with <code>npx eve@latest init my-agent</code> and run <code>npm run dev</code> — but hold off; we do that hands-on in Lesson 2.</p>
+
+<h2>The one distinction to lock in</h2>
+<p>New-to-agents people trip on this constantly, so let's nail it now. Three ways to give an agent knowledge or ability, and they are <strong>not</strong> the same:</p>
+<ul>
+<li><strong>Instructions</strong> — <em>always</em> in the prompt. Who the agent is. (<code>instructions.md</code>)</li>
+<li><strong>A tool</strong> — an <em>action</em> the model can choose to run. Typed code. (<code>tools/*.ts</code>)</li>
+<li><strong>A skill</strong> — a procedure or reference loaded <em>only when relevant</em>, to save context. (<code>skills/*</code>)</li>
+</ul>
+<p>Rule of thumb: <em>instructions = who it is · tool = what it can do · skill = what it can look up.</em></p>
+
+<h2>Check yourself</h2>
+<p>Retrieval, not recognition — try to answer <em>before</em> clicking.</p>
+
+<div class="quiz" data-answer="1">
+  <div class="q">What are the two required pieces of the smallest eve agent?</div>
+  <button>A channel file and a tool file</button>
+  <button>Instructions and a model config</button>
+  <button>A sandbox and a skill file</button>
+  <div class="fb" data-correct="Right — instructions.md (who it is) plus agent.ts (the model). Everything else is optional." data-wrong="Look back at the highlighted lines in the tree — those two are the only required ones."></div>
+</div>
+
+<div class="quiz" data-answer="2">
+  <div class="q">The model needs to actually send an email. Which piece gives it that ability?</div>
+  <button>An entry in the instructions file</button>
+  <button>A skill markdown reference doc</button>
+  <button>A tool file under agent tools</button>
+  <div class="fb" data-correct="Yes — an action the model performs is a tool: one typed file in agent/tools/." data-wrong="Instructions and skills add knowledge/context; taking a real action is what a tool does."></div>
+</div>
+
+<div class="quiz" data-answer="0">
+  <div class="q">In one phrase, what makes something an agent rather than a chatbot?</div>
+  <button>It loops, taking actions until done</button>
+  <button>It always runs on the Vercel cloud</button>
+  <button>It responds using markdown format</button>
+  <div class="fb" data-correct="Exactly — the think→act→observe loop with tools is the defining trait." data-wrong="Re-read 'what is an agent?' — the defining trait is behavioral, not where it runs."></div>
+</div>
+
+<div class="recall">
+Close your eyes and name the eight folders under <code>agent/</code> and what each is for. Then check yourself:
+<details class="reveal"><summary>reveal</summary>
+tools (actions) · skills (on-demand procedures) · subagents (child agents) · channels (entry points) · connections (external services) · schedules (cron) · sandbox (isolated compute) — plus the two files instructions.md &amp; agent.ts. Don't worry if you missed some; we build each one hands-on.
+</details>
+</div>
+
+<h2>Read this next (primary source)</h2>
+<p>The single best source right now is the official <strong><a href="https://vercel.com/docs/eve/concepts">eve Concepts doc</a></strong>. Read the top through the "Tools and skills" section — it's short, canonical, and newer than any model's training data. It's the backbone of this whole course. Keep the <a href="../reference/glossary.html">course glossary</a> open beside it.</p>
+
+<div class="teacher">
+<strong>I'm your teacher — ask me anything.</strong> Good questions to throw at me right now:
+"Why is durable execution such a big deal?", "How is a skill different from just putting text in instructions?", or "What should <em>our</em> agent actually do?" That last one matters: in Lesson 2 we scaffold a real agent and run it, so it helps if we pick what it's for. Tell me an idea, or ask me to suggest a few.
+</div>
+
+<nav class="lesson-nav">
+  <a href="../reference/glossary.html">← Glossary</a>
+  <span>lesson 1 of the eve course</span>
+  <a href="0002-scaffold-and-run.html">Lesson 2: scaffold &amp; run it →</a>
+</nav>

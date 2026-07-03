@@ -1,0 +1,146 @@
+<title>Lesson 7 — Give it a channel</title>
+<link rel="stylesheet" href="../assets/styles.css">
+<script src="../assets/quiz.js"></script>
+
+<p class="eyebrow">eve course · lesson 7 · ~14 min · hands-on</p>
+<h1>Give PR&nbsp;Pal a channel</h1>
+<p class="subtitle">Your win: PR&nbsp;Pal stops living behind <code>curl</code> and moves to where developers already are. <code>@mention</code> it on a real pull request and it answers in the thread — with the diff already in context and the repo checked out. This is the lesson that makes it feel like a product.</p>
+
+<div class="key">
+<span class="callout-label">Where this fits</span>
+Every lesson so far, you reached PR&nbsp;Pal the same way: <code>POST /eve/v1/session</code> with <code>curl</code>. That endpoint was never magic — it's a <strong>channel</strong>, the default <em>eve HTTP channel</em>, on since Lesson&nbsp;2. So today isn't "add your first channel." It's: PR&nbsp;Pal already speaks HTTP; now teach it to speak <strong>GitHub</strong>, the surface a PR assistant actually belongs on.
+</div>
+
+<h2>What a channel is</h2>
+<p>A channel is the <strong>edge adapter</strong> between a platform and your agent. The docs pin it to exactly three jobs:</p>
+<ul>
+<li><strong>Normalize</strong> platform input into a plain user message (a PR comment → "review this PR").</li>
+<li><strong>Own the <code>continuationToken</code></strong> — the resume handle that ties follow-ups to the same conversation on that surface (a thread, a DM, a PR).</li>
+<li><strong>Decide delivery</strong> — how, where, and <em>whether</em> the reply goes back (as a PR comment, a Slack message, an HTTP stream).</li>
+</ul>
+<p>The <strong>session and the agent loop underneath don't change.</strong> Same instructions, same tools, same skills, same connection. A channel only swaps the <em>doorway</em> in and the <em>doorway</em> out. That's the whole idea: write the agent once, reach it from anywhere.</p>
+
+<div class="aside">
+<span class="callout-label">The file rule, again</span>
+Channels live in <code>agent/channels/</code> and the filename is the channel id — <code>agent/channels/eve.ts</code> is <code>eve</code>, <code>github.ts</code> is <code>github</code>. Same rule you learned for tools, skills, and connections. The eve HTTP channel is on <em>even with no file</em>; you add <code>eve.ts</code> only to override its auth. You can run several channels at once — HTTP <em>and</em> GitHub, side by side.
+</div>
+
+<h2>Step 1 — Write the channel</h2>
+<p>eve ships the GitHub channel as a package; you just point it at your credentials. Create <code>agent/channels/github.ts</code>:</p>
+<span class="filename">agent/channels/github.ts</span>
+<pre><code>import { githubChannel } from "eve/channels/github";
+
+// Filename → channel id. Takes GitHub App webhooks at `/eve/v1/github`:
+// verifies the signature, derives auth from whoever triggered the event,
+// mints a short-lived installation token, and replies on the PR/issue thread.
+// By default it dispatches a turn only when a comment `@mentions` botName.
+export default githubChannel({
+  botName: "pr-pal", // the @mention handle; falls back to GITHUB_APP_SLUG
+
+  // Every field also falls back to an env var, so this block is optional once
+  // they're set. Kept explicit so the three secrets are visible.
+  credentials: {
+    appId: process.env.GITHUB_APP_ID,
+    privateKey: process.env.GITHUB_APP_PRIVATE_KEY, // PEM
+    webhookSecret: process.env.GITHUB_WEBHOOK_SECRET, // verifies the signature
+  },
+});</code></pre>
+<p>That's the entire code. Contrast it with the connection in Lesson&nbsp;6, where you hand-wrote the OpenAPI spec: here eve owns the webhook parsing, the HMAC check, the token minting, and the reply. You supply three secrets and a name.</p>
+
+<div class="key">
+<span class="callout-label">A channel is a GitHub App</span>
+Those three secrets all come from one thing: a <strong>GitHub App</strong>. An App is GitHub's official way to let an outside service (PR&nbsp;Pal) act on repos. The App has an <strong>App&nbsp;ID</strong> (who it is), a <strong>private key</strong> (proves it, used to mint short-lived install tokens), and a <strong>webhook secret</strong> (a shared password GitHub signs each event with, so PR&nbsp;Pal can trust the event really came from GitHub). You'll create the App in Step&nbsp;3.
+</div>
+
+<h2>Step 2 — The two things this channel does for free</h2>
+<p>This is the payoff, and it changes how you think about PR&nbsp;Pal. When someone summons the agent on a pull request, <strong>before the first model call</strong> the channel does two things you'd otherwise have to build:</p>
+<ul>
+<li><strong>Injects the PR diff into context.</strong> The PR metadata and the changed-file patch land in the turn's <code>context</code> automatically. PR&nbsp;Pal <em>sees the diff</em> without asking for it.</li>
+<li><strong>Checks out the repo into the sandbox.</strong> The real file tree is present, so <code>read_file</code> / <code>glob</code> / <code>grep</code> / <code>bash</code> run against actual code. (The install token never enters the sandbox — <code>git</code> fetches a token-free URL and Vercel's firewall injects auth on the way out.)</li>
+</ul>
+
+<div class="note">
+<span class="callout-label">Honest tension: this overlaps your Lesson&nbsp;6 connection</span>
+In Lesson&nbsp;6 you built a connection so PR&nbsp;Pal could <em>fetch</em> a PR you named. On this channel, the PR that summoned it arrives <strong>already in context</strong> — so for "review the PR I'm on," the channel makes the fetch unnecessary. That's not wasted work: the two aim at different jobs. The <strong>channel</strong> hands you the <em>inbound</em> PR for free. The <strong>connection</strong> is for reaching <em>out</em> — a PR in a <em>different</em> repo, or any call the channel doesn't wrap (the channel also exposes <code>ctx.github.request(...)</code> for exactly that). Inbound context vs. proactive reach — keep both.
+</div>
+
+<h2>Step 3 — Create the GitHub App and wire the secrets</h2>
+<p>This is the one manual, outside-the-editor step in the whole course — because a channel reaches a <em>real</em> platform, and GitHub needs to know who PR&nbsp;Pal is. Create the App at <strong>github.com/settings/apps → New GitHub App</strong>:</p>
+<ol>
+<li><strong>Webhook URL</strong> → <code>https://&lt;your-deployment&gt;/eve/v1/github</code>. You don't have that URL until Lesson&nbsp;8 (deploy) — that's expected; we set the App up now and point it at the deployment next lesson.</li>
+<li><strong>Webhook secret</strong> → invent a long random string. The <em>same</em> value goes in <code>GITHUB_WEBHOOK_SECRET</code>. If they differ, every delivery fails the signature check — silently rejected.</li>
+<li><strong>Subscribe to events</strong>: <code>Issue comment</code> and <code>Pull request review comment</code> — these carry the <code>@mention</code> that wakes PR&nbsp;Pal. (Add <code>Pull request</code>, <code>Issues</code>, or the CI events only if you wire their opt-in hooks.)</li>
+<li><strong>Permissions</strong>: repo <em>Contents</em> (read, for checkout), <em>Pull requests</em> and <em>Issues</em> (read &amp; write, to post replies).</li>
+<li><strong>Generate a private key</strong> (downloads a <code>.pem</code>), and note the <strong>App&nbsp;ID</strong> and the App <strong>slug</strong> (from its URL, <code>github.com/apps/&lt;slug&gt;</code> — that's your <code>botName</code>). Then <strong>Install</strong> the App on a repo you own.</li>
+</ol>
+<p>Put the three secrets in <code>.env.local</code> (gitignored, same as your <code>GITHUB_TOKEN</code>):</p>
+<pre><code>GITHUB_APP_ID=123456
+GITHUB_WEBHOOK_SECRET=the-long-random-string-you-invented
+# the PEM is multi-line — quote it, or point at the downloaded file:
+GITHUB_APP_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----\n...\n-----END RSA PRIVATE KEY-----\n"</code></pre>
+
+<div class="aside">
+<span class="callout-label">Why we can't fully run this locally</span>
+Every earlier lesson ended in a live <code>curl</code>. Not this one — and the reason is inherent to channels. GitHub delivers events by calling a <strong>public URL</strong>; <code>127.0.0.1:2000</code> isn't reachable from GitHub's servers, and the local backend even <em>skips</em> the sandbox checkout. So the honest end-to-end test is: <strong>deploy, then <code>@mention</code> PR&nbsp;Pal on a real PR</strong>. That's Lesson&nbsp;8, and this channel is exactly why deploy stops being optional. What you <em>can</em> verify now: the file typechecks (<code>npx tsc --noEmit</code> — it does), and eve discovers the channel on <code>eve dev</code>.
+</div>
+
+<h2>How a turn flows, end to end</h2>
+<p>Once deployed, here's the whole path from a comment to a reply — notice the loop in the middle is the <em>same</em> loop from every prior lesson:</p>
+<div class="tree">
+<span class="cmt"># someone comments "@pr-pal review this" on a PR</span>
+GitHub  ──webhook──▶  <span class="req">/eve/v1/github</span>
+ ├─ <span class="opt">verify</span>   <span class="cmt"># HMAC signature vs GITHUB_WEBHOOK_SECRET — reject if it fails</span>
+ ├─ <span class="opt">gate</span>     <span class="cmt"># is botName @mentioned? if not → ignore (return null)</span>
+ ├─ <span class="opt">prepare</span>  <span class="cmt"># inject PR diff into context + checkout repo into sandbox</span>
+ └─ <span class="req">dispatch</span> <span class="cmt"># start a session — the ordinary agent loop runs</span>
+        <span class="cmt"># think → act (tools/skills/connection) → respond … unchanged</span>
+ ◀──delivery──
+ ├─ <span class="opt">eyes</span> reaction on the triggering comment  <span class="cmt"># "on it"</span>
+ └─ <span class="req">reply</span> posted as a PR comment  <span class="cmt"># splits if long; error comment if it fails</span>
+</div>
+<p>The <code>continuationToken</code> the channel owns is what makes a <em>reply to the reply</em> resume the same session instead of starting fresh — the conversation lives on the PR thread.</p>
+
+<h2>Check yourself</h2>
+<div class="quiz" data-answer="1">
+  <div class="q">What is a channel's job?</div>
+  <button>It runs the model and picks the tools</button>
+  <button>Adapt a platform in/out to a session</button>
+  <button>Store the agent's long-term memory</button>
+  <div class="fb" data-correct="Right — a channel normalizes inbound platform input to a message, owns the continuationToken, and decides delivery. The session/loop underneath is unchanged." data-wrong="A channel is only the edge adapter: it normalizes input, owns the resume token, and decides delivery. The agent loop that runs the model is the same regardless of channel."></div>
+</div>
+
+<div class="quiz" data-answer="2">
+  <div class="q">On a PR, what does the GitHub channel put in context before the first model call?</div>
+  <button>Nothing — you must fetch the PR</button>
+  <button>Only the PR title and number</button>
+  <button>The PR diff, plus a sandbox checkout</button>
+  <div class="fb" data-correct="Exactly — the changed-file patch lands in context and the repo is checked out into the sandbox, so read_file/grep work on real code. That's why the channel overlaps the connection for inbound PRs." data-wrong="The channel auto-injects the PR diff into context AND checks the repo out into the sandbox before the model runs — that's its signature feature for a PR agent."></div>
+</div>
+
+<div class="quiz" data-answer="0">
+  <div class="q">Why can't we finish this lesson with a local curl like the others?</div>
+  <button>Webhooks need a public URL to reach</button>
+  <button>The GitHub channel disables HTTP</button>
+  <button>tsc can't compile channel files</button>
+  <div class="fb" data-correct="Right — GitHub POSTs events to a public URL; localhost isn't reachable from GitHub, and the local backend skips checkout. Real verification comes after deploy (Lesson 8)." data-wrong="It's about reachability: GitHub delivers webhooks to a public URL, and 127.0.0.1 isn't one. That's why deploy (Lesson 8) is where this gets verified."></div>
+</div>
+
+<div class="recall">
+From memory: a channel does three things. Name them.
+<details class="reveal"><summary>reveal</summary>
+<strong>normalize</strong> platform input into a user message · <strong>own the <code>continuationToken</code></strong> (the resume handle for that surface) · <strong>decide delivery</strong> (how/where/whether the reply goes back). The session and agent loop underneath are unchanged.
+</details>
+</div>
+
+<h2>Read this next (primary source)</h2>
+<p>The shipped docs in your package: <code>node_modules/eve/docs/channels/overview.mdx</code> (the channel contract) and <code>channels/github.mdx</code> (App setup, dispatch hooks like <code>onPullRequest</code>, delivery, sandbox checkout, <code>ctx.github.request</code>). Online: <a href="https://vercel.com/docs/eve/concepts">Concepts → Channels</a> and the <a href="https://github.com/vercel-labs/eve-pr-triage-agent-template">eve PR-triage template</a> — a full GitHub agent to compare against. See the <a href="../reference/glossary.html">glossary</a> for how channel sits beside tool, skill, and connection.</p>
+
+<div class="teacher">
+<strong>PR&nbsp;Pal now has a home on GitHub.</strong> The default behavior is <em>@mention to summon</em> — deliberately quiet. Want it louder? A one-line opt-in hook makes it review <em>every</em> new PR automatically: <code>onPullRequest: (ctx, pr) =&gt; pr.action === "opened" ? { auth: defaultGitHubAuth(ctx) } : null</code>. But there's a hole we can't ignore: none of this is live until it's <strong>deployed</strong> — the webhook URL is a deployment URL. That's Lesson&nbsp;8, and it's the finish line the whole course has been walking toward: PR&nbsp;Pal on Vercel, commenting on a real pull request.
+</div>
+
+<nav class="lesson-nav">
+  <a href="0006-give-it-a-connection.html">← Lesson 6</a>
+  <span>lesson 7 of the eve course</span>
+  <a href="0008-deploy-to-vercel.html">Lesson 8: deploy to Vercel →</a>
+</nav>

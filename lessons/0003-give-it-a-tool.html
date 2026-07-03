@@ -1,0 +1,143 @@
+<title>Lesson 3 — Give it a tool</title>
+<link rel="stylesheet" href="../assets/styles.css">
+<script src="../assets/quiz.js"></script>
+
+<p class="eyebrow">eve course · lesson 3 · ~12 min · hands-on</p>
+<h1>Give PR&nbsp;Pal a tool</h1>
+<p class="subtitle">Your win: write one typed tool, then watch a single turn grow an <em>act</em> step — the exact moment a chatbot becomes an agent.</p>
+
+<div class="key">
+<span class="callout-label">Where this fits</span>
+In Lesson 2, PR Pal could only talk, and had to <em>admit</em> it couldn't read a PR. Today we give it <code>get_pull_request</code> — a tool that (for now) returns <strong>mock</strong> PR data. In Lesson 5 we'll swap the mock body for a real GitHub call without changing anything else. Same tool, mock → real. That's the payoff of a clean interface.
+</div>
+
+<h2>What a tool actually is</h2>
+<p>A <strong>tool</strong> is a typed function the model may choose to call mid-turn. Three parts, and the model reads two of them to decide whether to call it:</p>
+<ul>
+<li><strong>description</strong> — plain English. The model reads this to decide <em>when</em> to use the tool. Vague description → tool ignored or misused.</li>
+<li><strong>inputSchema</strong> — a <a href="https://vercel.com/docs/eve">Zod</a> schema. Two jobs: it tells the model <em>what arguments to produce</em>, and it <em>validates</em> them before your code runs.</li>
+<li><strong>execute</strong> — your actual code. Runs on the server, returns a result that goes back to the model.</li>
+</ul>
+<p>And the eve convention from Lesson 1: <strong>one tool per file, and the filename becomes the tool name.</strong> So the model will see this tool as <code>get_pull_request</code>.</p>
+
+<h2>Step 1 — Write the tool</h2>
+<p>Create <code>agent/tools/get_pull_request.ts</code>:</p>
+<span class="filename">agent/tools/get_pull_request.ts</span>
+<pre><code>import { defineTool } from "eve/tools";
+import { z } from "zod";
+
+// Filename → tool name, so the model sees `get_pull_request`.
+export default defineTool({
+  description:
+    "Fetch a pull request's title, author, state, and change " +
+    "stats for a given repo and PR number. Use this whenever the " +
+    "user asks about a specific PR instead of guessing.",
+  inputSchema: z.object({
+    owner: z.string().describe("Repo owner, e.g. 'vercel'"),
+    repo: z.string().describe("Repo name, e.g. 'eve'"),
+    number: z.number().int().positive().describe("PR number"),
+  }),
+  async execute({ owner, repo, number }) {
+    // MOCK for now — Lesson 5 replaces this body with a real GitHub call.
+    return {
+      url: `https://github.com/${owner}/${repo}/pull/${number}`,
+      title: "Add retry logic to the sync worker",
+      author: "octocat",
+      state: "open",
+      additions: 142,
+      deletions: 37,
+      changedFiles: 6,
+    };
+  },
+});</code></pre>
+
+<div class="aside">
+<span class="callout-label">Read the description like the model does</span>
+Notice the description tells the model <em>when</em> to call it ("whenever the user asks about a specific PR") and <em>not</em> to guess. Those <code>.describe()</code> hints on each field do the same for arguments. You are, quite literally, writing prompt for a reader who decides whether to press your button. This is a core agent-building skill.
+</div>
+
+<h2>Step 2 — Tell PR&nbsp;Pal the tool exists</h2>
+<p>The tool is auto-discovered, but a nudge in the instructions makes behavior reliable. Add to <code>agent/instructions.md</code>:</p>
+<span class="filename">agent/instructions.md (append)</span>
+<pre><code>When a user asks about a specific pull request, call
+get_pull_request to fetch its details, then summarize:
+lead with a one-line verdict, then bullet the key stats.
+Never invent PR details you didn't get from the tool.</code></pre>
+
+<h2>Step 3 — Run it and watch the turn grow</h2>
+<p>Restart the dev server if needed, then ask something that <em>requires</em> the tool:</p>
+<span class="filename">start a session (port 2000 on eve v0.18 — use whatever your dev server printed)</span>
+<pre><code>curl -X POST http://127.0.0.1:2000/eve/v1/session \
+  -H 'content-type: application/json' \
+  -d '{"message":"Summarize PR #142 in vercel/eve"}'</code></pre>
+<p>Copy the <code>sessionId</code> from the response and stream it (<code>curl -N …/session/&lt;sessionId&gt;/stream</code>), or just watch the terminal UI. This time the <strong>turn has an extra step</strong>. Before, a turn was <em>think → respond</em>. Now you'll see:</p>
+<div class="tree">
+turn
+ ├─ <span class="req">think</span>     <span class="cmt"># "I need the PR — call get_pull_request"</span>
+ ├─ <span class="req">act</span>       <span class="cmt"># tool call: get_pull_request(owner, repo, number)</span>
+ ├─ <span class="opt">observe</span>   <span class="cmt"># the mock result comes back to the model</span>
+ └─ <span class="req">respond</span>   <span class="cmt"># the summary, built from the tool's data</span>
+</div>
+<p>That <strong>act → observe</strong> pair is the agent loop firing. The model chose to call your function, eve validated the args against your Zod schema, ran <code>execute</code>, and fed the result back. You didn't orchestrate any of that — you just declared the tool.</p>
+
+<div class="aside">
+<span class="callout-label">Reading the raw stream</span>
+The NDJSON events map straight onto that diagram. A turn runs as numbered <strong>steps</strong>:
+<ul style="margin:0.5rem 0 0">
+<li><code>actions.requested</code> → the <strong>act</strong>: the model asks to call <code>get_pull_request</code> with its chosen <code>input</code>.</li>
+<li><code>action.result</code> → the <strong>observe</strong>: your tool's return value comes back.</li>
+<li><code>step.completed</code> with <code>finishReason:"tool-calls"</code> → step 0 ended <em>to run a tool</em>; a new step begins with the result in hand.</li>
+<li><code>message.appended</code> deltas → the <strong>respond</strong>, streaming in token by token, then <code>message.completed</code>.</li>
+</ul>
+So one turn often = <strong>two steps</strong>: step 0 (think→act→observe), step 1 (think→respond). Seeing <code>finishReason:"tool-calls"</code> flip to <code>finishReason:"stop"</code> is the loop opening and closing.
+</div>
+
+<div class="note">
+<span class="callout-label">Prove the schema is real</span>
+Ask it <code>"Summarize PR #-3"</code>. A negative number violates <code>.int().positive()</code>, so the args are rejected before your code runs. Watch how the agent recovers — usually by asking you for a valid PR number. Validation isn't just safety; it shapes the conversation.
+</div>
+
+<h2>Check yourself</h2>
+<div class="quiz" data-answer="1">
+  <div class="q">You save the tool as get_pull_request.ts. What name does the model see?</div>
+  <button>The description's first noun phrase</button>
+  <button>get_pull_request — from the filename</button>
+  <button>Whatever the defineTool title sets</button>
+  <div class="fb" data-correct="Right — eve's convention is filename = tool name. Rename the file to rename the tool." data-wrong="eve derives the tool name from the filename, not the description or a title field."></div>
+</div>
+
+<div class="quiz" data-answer="0">
+  <div class="q">What are the two jobs of the inputSchema?</div>
+  <button>Tell the model args, and validate them</button>
+  <button>Store the result, and format the reply</button>
+  <button>Name the tool, and set the used model</button>
+  <div class="fb" data-correct="Exactly — the Zod schema guides the model's arguments and validates them before execute runs." data-wrong="The schema describes and validates arguments. It doesn't store results or name the tool."></div>
+</div>
+
+<div class="quiz" data-answer="2">
+  <div class="q">Compared with Lesson 2, what did the tool add to a single turn?</div>
+  <button>A second durable session per reply</button>
+  <button>A schedule that reruns the turn later</button>
+  <button>An act and observe step in the loop</button>
+  <div class="fb" data-correct="Yes — the model now acts (calls the tool) and observes the result before responding. That's the agent loop." data-wrong="No new session or schedule — the tool adds act→observe steps inside the same turn."></div>
+</div>
+
+<div class="recall">
+From memory: name the three parts of <code>defineTool</code> and what each is for.
+<details class="reveal"><summary>reveal</summary>
+<strong>description</strong> — English the model reads to decide when to call it · <strong>inputSchema</strong> — Zod: guides + validates the arguments · <strong>execute</strong> — your server-side code that returns a result to the model.
+</details>
+</div>
+
+<h2>Read this next (primary source)</h2>
+<p>The <strong><a href="https://vercel.com/docs/eve">Getting Started “Add a tool” section</a></strong> and the <a href="https://vercel.com/docs/eve/concepts#tools-and-skills">Tools and skills concept</a>. Short, canonical, and they use the same <code>defineTool</code> shape you just wrote.</p>
+
+<div class="teacher">
+<strong>Bring me your tool call.</strong> Paste what the stream/terminal showed when PR Pal called <code>get_pull_request</code> — I'll help you read the act/observe events. Curious things to try and tell me about: a bad description (does it stop calling the tool?), the <code>#-3</code> validation test, or "what should PR Pal's <em>second</em> tool be?" Next lesson we add a <strong>skill</strong> — and you'll feel exactly why it's different from a tool.
+</div>
+
+<nav class="lesson-nav">
+  <a href="0002-scaffold-and-run.html">← Lesson 2</a>
+  <span>lesson 3 of the eve course</span>
+  <a href="0004-give-it-a-skill.html">Lesson 4: add a skill →</a>
+</nav>

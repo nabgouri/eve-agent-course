@@ -1,0 +1,161 @@
+<title>Lesson 6 — Give it a connection</title>
+<link rel="stylesheet" href="../assets/styles.css">
+<script src="../assets/quiz.js"></script>
+
+<p class="eyebrow">eve course · lesson 6 · ~13 min · hands-on</p>
+<h1>Give PR&nbsp;Pal a connection</h1>
+<p class="subtitle">Your win: describe GitHub <em>once</em> — a spec, a base URL, one token — and eve turns an API operation into a typed tool the model discovers by itself. You retire your hand-written <code>fetch</code> and the credential lives in a single place.</p>
+
+<div class="key">
+<span class="callout-label">Where this fits</span>
+In Lesson 5 you hand-wrote <code>get_pull_request</code>: a <code>fetch</code>, headers, a token read inside the tool, field-mapping, error handling. It worked — but every future GitHub call means another hand-rolled tool, each re-reading the token. A <strong>connection</strong> flips that: you declare the API and its credential <em>once</em>, and each operation becomes a tool for free.
+</div>
+
+<h2>A third way to give an agent a capability</h2>
+<p>You've now met three, and Lesson 6 completes the set:</p>
+<ul>
+<li><strong>a tool</strong> — <em>you</em> write the <code>execute</code>. Always advertised to the model.</li>
+<li><strong>a skill</strong> — a procedure/reference, loaded on demand via <code>load_skill</code>.</li>
+<li><strong>a connection</strong> — you point at an <strong>API spec</strong> (OpenAPI) or an <strong>MCP server</strong>; eve exposes each operation as a tool, <em>discovered on demand</em> via <code>connection_search</code>, with the credential centralized on the connection.</li>
+</ul>
+<div class="key">
+<span class="callout-label">The two credential planes</span>
+An agent authenticates on two separate planes, easy to confuse: the <strong>model</strong> it thinks with (Claude) is handled by <strong>AI&nbsp;Gateway</strong> — that's the <code>VERCEL_OIDC_TOKEN</code> already in your <code>.env.local</code>. The <strong>external services</strong> it acts on (GitHub) are handled by a <strong>connection</strong>. GitHub is a <em>hand</em>, not a <em>brain</em> — so it's a connection, never AI&nbsp;Gateway.
+</div>
+
+<h2>Reality check: the <code>/connect</code> picker doesn't list GitHub</h2>
+<p>In <code>eve dev</code>, the <code>/connect</code> command scaffolds connections — but in <strong>v0.18.2</strong> it only offers MCP-over-<a href="https://vercel.com/docs/connect">Vercel Connect</a> services (Linear, Notion, Datadog, Honeycomb). No GitHub, no static-token option. GitHub's REST API is <em>OpenAPI</em>, so we author it by hand — which is the more revealing path anyway, because you see every moving part.</p>
+
+<h2>Step 1 — Write the connection</h2>
+<p>Like tools and skills, <strong>the filename becomes the connection name</strong>. Create <code>agent/connections/github.ts</code>:</p>
+<span class="filename">agent/connections/github.ts</span>
+<pre><code>import { defineOpenAPIConnection } from "eve/connections";
+
+// Filename → connection name, so operations surface as `github__&lt;operationId&gt;`.
+export default defineOpenAPIConnection({
+  description:
+    "GitHub REST API. Read pull-request metadata (title, author, " +
+    "state, change stats) for a repo the token can see.",
+  baseUrl: "https://api.github.com",
+
+  // GitHub requires these on every request (missing User-Agent → 403).
+  headers: {
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "pr-pal",
+  },
+
+  // The credential, in ONE place. Sent as `Authorization: Bearer &lt;token&gt;`.
+  auth: {
+    async getToken() {
+      const token = process.env.GITHUB_TOKEN;
+      if (!token) throw new Error("GITHUB_TOKEN is not set in .env.local");
+      return { token };
+    },
+  },
+
+  // A minimal OpenAPI doc: each operation with an operationId becomes a tool.
+  spec: {
+    openapi: "3.0.0",
+    info: { title: "GitHub (subset for PR Pal)", version: "1.0.0" },
+    paths: {
+      "/repos/{owner}/{repo}/pulls/{number}": {
+        get: {
+          operationId: "get_pull_request",
+          summary: "Get a pull request's title, author, state, and stats.",
+          parameters: [
+            { name: "owner",  in: "path", required: true, schema: { type: "string" },  description: "Repo owner, e.g. 'vercel'" },
+            { name: "repo",   in: "path", required: true, schema: { type: "string" },  description: "Repo name, e.g. 'next.js'" },
+            { name: "number", in: "path", required: true, schema: { type: "integer" }, description: "PR number" },
+          ],
+          responses: { "200": { description: "The pull request." } },
+        },
+      },
+    },
+  },
+});</code></pre>
+
+<div class="aside">
+<span class="callout-label">Read the shape</span>
+The <code>parameters</code> of the operation become the tool's input schema — <code>{ owner, repo, number }</code>, exactly like your hand-written tool's Zod schema, but derived from the spec. The <code>auth.getToken</code> callback is the whole credential story: one function, one env var, reused by every operation you ever add to this spec. Add a second path (say, list files) and you get a second tool with <em>zero</em> extra auth code.
+</div>
+
+<h2>Step 2 — Set the token and retire the old tool</h2>
+<p>Put a GitHub token in <code>.env.local</code>. If you use the GitHub CLI, this avoids copy-pasting the secret:</p>
+<pre><code>echo "GITHUB_TOKEN=$(gh auth token)" &gt;&gt; .env.local</code></pre>
+<p>Then <strong>retire the hand-written tool</strong> so the connection is actually exercised:</p>
+<pre><code>mv agent/tools/get_pull_request.ts agent/tools/get_pull_request.ts.bak</code></pre>
+<div class="note">
+<span class="callout-label">Why retire it?</span>
+An authored tool is <strong>always advertised</strong>; a connection's tools are <strong>discovered</strong> via <code>connection_search</code>. With both present, the model takes the always-visible one and never touches the connection. Retiring it forces the connection path — and it's the real arc: the connection <em>replaces</em> the hand-rolled <code>fetch</code>. (<code>.bak</code> is reversible — <code>mv</code> it back anytime.)
+</div>
+
+<h2>Step 3 — Run it and watch the turn grow a discover step</h2>
+<p>Restart the dev server (so it discovers the connection and loads the token), then ask about a real PR:</p>
+<pre><code>curl -X POST http://127.0.0.1:2000/eve/v1/session \
+  -H 'content-type: application/json' \
+  -d '{"message":"Summarize PR #95446 in vercel/next.js"}'</code></pre>
+<p>Stream it. The turn now runs in <strong>three steps</strong>, and the front one is new:</p>
+<div class="tree">
+turn
+ step 0 <span class="cmt"># DISCOVER</span>
+ ├─ <span class="req">think</span>   <span class="cmt"># "GitHub PR — search my connection for a tool"</span>
+ ├─ <span class="req">act</span>     <span class="cmt"># connection_search({ connection:"github", keywords:"get pull request" })</span>
+ └─ <span class="opt">observe</span> <span class="cmt"># finds github__get_pull_request + its input schema</span>
+ step 1 <span class="cmt"># CALL</span>
+ ├─ <span class="req">act</span>     <span class="cmt"># github__get_pull_request({ owner, repo, number })</span>
+ └─ <span class="opt">observe</span> <span class="cmt"># { status: 200, body: {…the full GitHub PR object…} }</span>
+ step 2 <span class="cmt"># RESPOND</span>
+ └─ <span class="req">respond</span> <span class="cmt"># a richer summary, built from real data</span>
+</div>
+<p>That <code>connection_search</code> → <code>github__&lt;op&gt;</code> pair is the connection's signature. Compare it to Lesson 5: there the tool was always in hand, so the turn jumped straight to the call. A connection trades that always-on visibility for <strong>discovery</strong> — the model finds the tool only when the task needs it, which keeps a big API from crowding the prompt.</p>
+
+<div class="aside">
+<span class="callout-label">The raw response is everything</span>
+Your hand-written tool returned a tidy seven-field object. The connection returns GitHub's <em>entire</em> response — <code>{ status, statusText, body }</code>, where <code>body</code> is the full PR JSON (labels, commit shas, the PR description, <code>mergeable_state</code>…). That's why the reply got richer — and why that step's token count jumped. Power and cost travel together; when it matters, you narrow a connection with an <code>operations</code> filter or a tighter response schema.
+</div>
+
+<h2>Check yourself</h2>
+<div class="quiz" data-answer="2">
+  <div class="q">How does the model reach a connection's operation?</div>
+  <button>It is always listed like a normal tool</button>
+  <button>You import and call it from instructions</button>
+  <button>It finds it first via connection_search</button>
+  <div class="fb" data-correct="Right — connection tools are discovered on demand through connection_search, then called by their qualified name (github__get_pull_request)." data-wrong="Connection operations aren't always-on tools; the model discovers them with connection_search before calling them."></div>
+</div>
+
+<div class="quiz" data-answer="0">
+  <div class="q">In the connection, where does the GitHub credential live?</div>
+  <button>Once, in the connection's getToken</button>
+  <button>Inside every tool's execute body</button>
+  <button>In AI Gateway with the model key</button>
+  <div class="fb" data-correct="Exactly — auth.getToken centralizes the token for every operation. AI Gateway handles the model, never GitHub." data-wrong="The whole point is one central getToken on the connection — not per-tool, and not AI Gateway (that's the model's credential plane)."></div>
+</div>
+
+<div class="quiz" data-answer="1">
+  <div class="q">Why retire the hand-written get_pull_request tool first?</div>
+  <button>Connections cannot run beside tools</button>
+  <button>Else the model skips the connection</button>
+  <button>To free the filename for the spec</button>
+  <div class="fb" data-correct="Yes — an always-advertised tool wins over a discovered one, so the connection never fires until the old tool steps aside." data-wrong="Tools and connections coexist fine; the issue is the always-visible tool gets chosen over the discovered connection one."></div>
+</div>
+
+<div class="recall">
+From memory: name the three ways to give an agent a capability, and how the model reaches each.
+<details class="reveal"><summary>reveal</summary>
+<strong>tool</strong> — you write <code>execute</code>; always advertised · <strong>skill</strong> — procedure loaded via <code>load_skill</code> when its description matches · <strong>connection</strong> — API spec/MCP whose operations are found via <code>connection_search</code>, credential centralized in <code>auth.getToken</code>.
+</details>
+</div>
+
+<h2>Read this next (primary source)</h2>
+<p>The <a href="https://vercel.com/docs/eve/concepts#connections">Connections</a> concept and <a href="https://vercel.com/docs/connect">Vercel Connect</a> (for the per-user OAuth path we deferred). The exact authoring API — <code>defineOpenAPIConnection</code>, <code>connection_search</code> — isn't in the prose docs yet; it's the shipped contract in your <code>eve@0.18.2</code> types (<code>node_modules/eve/dist/.../public/connections</code>). See the <a href="../reference/glossary.html">glossary</a> for how connection sits beside tool, skill, and AI&nbsp;Gateway.</p>
+
+<div class="teacher">
+<strong>You just made PR&nbsp;Pal reach the real world through a clean seam.</strong> Try: add a <em>second</em> operation to the spec (e.g. list a PR's files) and watch a second tool appear with no new auth — that's the connection paying off. Or accept its offer to run the <code>review_pull_request</code> skill on real data and see tool→skill→connection compose. Bigger question for later: this token is <em>yours</em>. For a team agent, each user should reach GitHub as themselves — that's the <strong>Vercel Connect</strong> per-user path, and a natural Lesson&nbsp;7 once we pick a <strong>channel</strong> to deploy through.
+</div>
+
+<nav class="lesson-nav">
+  <a href="0005-mock-to-real.html">← Lesson 5</a>
+  <span>lesson 6 of the eve course</span>
+  <a href="0007-give-it-a-channel.html">Lesson 7: give it a channel →</a>
+</nav>
